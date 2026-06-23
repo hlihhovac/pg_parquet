@@ -2,7 +2,7 @@ use std::{sync::Arc, time::SystemTime};
 
 use aws_config::BehaviorVersion;
 use aws_credential_types::provider::ProvideCredentials;
-use object_store::aws::AmazonS3Builder;
+use object_store::{aws::AmazonS3Builder, ClientOptions};
 use url::Url;
 
 use crate::PG_BACKEND_TOKIO_RUNTIME;
@@ -23,6 +23,7 @@ use super::object_store_cache::ObjectStoreWithExpiration;
 // - AWS_CONFIG_FILE (env var only)
 // - AWS_PROFILE (env var only)
 // - AWS_ALLOW_HTTP (env var only, object_store specific)
+// - AWS_NO_VERIFY_SSL (env var only, object_store specific)
 pub(crate) fn create_s3_object_store(uri: &Url) -> ObjectStoreWithExpiration {
     let bucket_name = parse_s3_bucket(uri).unwrap_or_else(|| {
         panic!("unsupported s3 uri: {uri}");
@@ -34,8 +35,10 @@ pub(crate) fn create_s3_object_store(uri: &Url) -> ObjectStoreWithExpiration {
 
     let aws_s3_config = AwsS3Config::load();
 
-    // allow http
-    aws_s3_builder = aws_s3_builder.with_allow_http(aws_s3_config.allow_http);
+    let client_options = ClientOptions::new()
+        .with_allow_http(aws_s3_config.allow_http)
+        .with_allow_invalid_certificates(aws_s3_config.no_verify_ssl);
+    aws_s3_builder = aws_s3_builder.with_client_options(client_options);
 
     // access key id
     if let Some(access_key_id) = aws_s3_config.access_key_id {
@@ -112,16 +115,14 @@ struct AwsS3Config {
     expire_at: Option<SystemTime>,
     endpoint_url: Option<String>,
     allow_http: bool,
+    no_verify_ssl: bool,
 }
 
 impl AwsS3Config {
     // load reads the s3 config from the environment variables first and config files as fallback.
     fn load() -> Self {
-        let allow_http = if let Ok(allow_http) = std::env::var("AWS_ALLOW_HTTP") {
-            allow_http.parse().unwrap_or(false)
-        } else {
-            false
-        };
+        let allow_http = parse_bool_env("AWS_ALLOW_HTTP");
+        let no_verify_ssl = parse_bool_env("AWS_NO_VERIFY_SSL");
 
         // first tries environment variables and then the config files
         let sdk_config = PG_BACKEND_TOKIO_RUNTIME
@@ -161,6 +162,49 @@ impl AwsS3Config {
             expire_at,
             endpoint_url,
             allow_http,
+            no_verify_ssl,
         }
+    }
+}
+
+fn parse_bool_env(name: &str) -> bool {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.parse::<bool>().ok())
+        .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Mutex, OnceLock};
+
+    use super::parse_bool_env;
+
+    fn env_lock() -> &'static Mutex<()> {
+        static ENV_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+        ENV_LOCK.get_or_init(|| Mutex::new(()))
+    }
+
+    #[test]
+    fn parse_bool_env_defaults_to_false_when_unset() {
+        let _guard = env_lock().lock().unwrap();
+        std::env::remove_var("TEST_PARSE_BOOL_ENV");
+        assert!(!parse_bool_env("TEST_PARSE_BOOL_ENV"));
+    }
+
+    #[test]
+    fn parse_bool_env_returns_true_for_true_value() {
+        let _guard = env_lock().lock().unwrap();
+        std::env::set_var("TEST_PARSE_BOOL_ENV", "true");
+        assert!(parse_bool_env("TEST_PARSE_BOOL_ENV"));
+        std::env::remove_var("TEST_PARSE_BOOL_ENV");
+    }
+
+    #[test]
+    fn parse_bool_env_defaults_to_false_for_invalid_values() {
+        let _guard = env_lock().lock().unwrap();
+        std::env::set_var("TEST_PARSE_BOOL_ENV", "not-a-bool");
+        assert!(!parse_bool_env("TEST_PARSE_BOOL_ENV"));
+        std::env::remove_var("TEST_PARSE_BOOL_ENV");
     }
 }
