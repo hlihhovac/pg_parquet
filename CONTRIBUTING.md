@@ -99,6 +99,19 @@ Object storage tests are integration tests which require below containers runnin
 
 Our [Makefile](Makefile) automates setting up all containers and running tests for pg_parquet.
 
+#### Testing `AWS_NO_VERIFY_SSL` with self-signed MinIO
+
+To verify S3 TLS certificate bypass behavior, run a MinIO endpoint over HTTPS with a
+self-signed certificate that is not trusted by the host CA store.
+
+1. Start MinIO with mounted cert/key and an HTTPS endpoint (for example `https://localhost:9001`).
+2. Set `AWS_ENDPOINT_URL` to that HTTPS endpoint and keep `AWS_ALLOW_HTTP` unset or `false`.
+3. Run a S3 copy test with `AWS_NO_VERIFY_SSL` unset/`false` and assert it fails with a TLS cert validation error.
+4. Run the same test with `AWS_NO_VERIFY_SSL=true` and assert it succeeds.
+
+This scenario should be run as a dedicated test flow separate from the default `check-s3`
+target, which currently uses HTTP MinIO from `.devcontainer/.env`.
+
 #### Build Dependencies
 - rustup
 - pgrx

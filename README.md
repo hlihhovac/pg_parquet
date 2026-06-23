@@ -284,10 +284,20 @@ Alternatively, you can use the following environment variables when starting pos
 - `AWS_CONFIG_FILE`: an alternative location for the config file **(only via environment variables)**
 - `AWS_PROFILE`: the name of the profile from the credentials and config file (default profile name is `default`) **(only via environment variables)**
 - `AWS_ALLOW_HTTP`: allows http endpoints **(only via environment variables)**
+- `AWS_NO_VERIFY_SSL`: disables TLS certificate verification for S3 HTTPS endpoints **(only via environment variables, insecure)**
+
+> [!WARNING]
+> `AWS_NO_VERIFY_SSL` disables TLS certificate verification for S3 HTTPS connections.
+> This is insecure and should only be used for local development or testing. Prefer
+> proper CA trust configuration in production environments.
 
 Config source priority order is shown below:
 1. Environment variables,
 2. Config file.
+
+`pg_parquet` caches object stores per backend session using scheme + bucket. If you
+change transport-related env vars (for example `AWS_NO_VERIFY_SSL`) during the same
+session, create a new backend session for the change to take effect.
 
 Supported S3 uri formats are shown below:
 - s3:// \<bucket\> / \<path\>
